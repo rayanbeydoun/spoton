@@ -165,13 +165,14 @@ export async function updateFixtureAction(
     const service = createServiceClient();
     const { error } = await service
       .from("fixtures")
-      .update({ status, home_score, away_score })
+      // manual_override pins this result so the (sometimes stale) feed can't revert it.
+      .update({ status, home_score, away_score, manual_override: true })
       .eq("id", id);
     if (error) return { error: error.message };
 
     await scoreFinishedFixtures(defaultSeason());
     revalidatePath("/admin");
-    return { ok: "Fixture updated." };
+    return { ok: "Result saved — the feed won't overwrite it." };
   } catch (e) {
     return { error: (e as Error).message };
   }

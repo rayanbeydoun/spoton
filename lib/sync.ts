@@ -83,20 +83,31 @@ async function syncCompetition(
   if (gwErr) throw new Error(`gameweeks read: ${gwErr.message}`);
   const gwId = new Map<number, string>((gws ?? []).map((g) => [g.number, g.id]));
 
-  // 2. Upsert fixtures by external_id (preserves existing ids + reserved flags).
-  const fixtureRows = matches.map((m) => ({
-    external_id: m.id,
-    gameweek_id: gwId.get(roundNumber(m)!)!,
-    // Cup knockout fixtures have no teams until they're decided — show TBD.
-    home_team: m.homeTeam.shortName || m.homeTeam.name || "TBD",
-    away_team: m.awayTeam.shortName || m.awayTeam.name || "TBD",
-    home_crest: m.homeTeam.crest ?? null,
-    away_crest: m.awayTeam.crest ?? null,
-    kickoff: m.utcDate,
-    status: mapStatus(m.status),
-    home_score: m.score.fullTime.home,
-    away_score: m.score.fullTime.away,
-  }));
+  // Fixtures an admin set by hand — never let the (sometimes stale) feed overwrite
+  // their result. The provider's free tier can lag real matches by hours.
+  const { data: locked } = await supabase
+    .from("fixtures")
+    .select("external_id")
+    .eq("manual_override", true)
+    .not("external_id", "is", null);
+  const lockedExternalIds = new Set((locked ?? []).map((r) => r.external_id as number));
+
+  // 2. Upsert fixtures by external_id (skipping admin-overridden ones).
+  const fixtureRows = matches
+    .filter((m) => !lockedExternalIds.has(m.id))
+    .map((m) => ({
+      external_id: m.id,
+      gameweek_id: gwId.get(roundNumber(m)!)!,
+      // Cup knockout fixtures have no teams until they're decided — show TBD.
+      home_team: m.homeTeam.shortName || m.homeTeam.name || "TBD",
+      away_team: m.awayTeam.shortName || m.awayTeam.name || "TBD",
+      home_crest: m.homeTeam.crest ?? null,
+      away_crest: m.awayTeam.crest ?? null,
+      kickoff: m.utcDate,
+      status: mapStatus(m.status),
+      home_score: m.score.fullTime.home,
+      away_score: m.score.fullTime.away,
+    }));
 
   if (fixtureRows.length) {
     const { error } = await supabase
