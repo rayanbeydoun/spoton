@@ -128,15 +128,17 @@ locked in all your predictions yet.
 
 ## Scheduling (sync + reminders)
 
-Vercel's free plan only runs cron once a day, so the every-15-minutes schedule is
-driven by **GitHub Actions** ([`.github/workflows/cron.yml`](.github/workflows/cron.yml)).
-After deploying, add two repo secrets under **Settings → Secrets and variables →
-Actions**:
+Both the results sync and the reminders run on **Supabase Cron** (`pg_cron` + `pg_net`),
+which calls the protected cron endpoints on a schedule — reliable to the minute, keeps
+the free-tier project awake, and needs no extra service:
 
-| Secret | Value |
-| --- | --- |
-| `APP_URL` | Your deployed URL, e.g. `https://your-app.vercel.app` (no trailing slash) |
-| `CRON_SECRET` | The same `CRON_SECRET` value as in your Vercel env vars |
+- `spoton-sync` → `GET /api/cron/sync` every 5 minutes
+- `spoton-reminders` → `GET /api/cron/reminders` every 10 minutes
+
+Each call sends `Authorization: Bearer <CRON_SECRET>`. The jobs live in the database
+(`select * from cron.job`). Vercel's daily cron in `vercel.json` is a lightweight
+backup. (An earlier GitHub Actions workflow was removed — it got throttled and
+auto-disabled after repo inactivity.)
 
 Web Push needs VAPID keys (already in `.env.local.example`). Generate a pair with:
 
