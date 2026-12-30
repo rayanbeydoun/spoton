@@ -149,26 +149,46 @@ export async function scoreFinishedFixtures(season: number): Promise<number> {
     .not("away_score", "is", null);
   if (!fixtures?.length) return 0;
 
-  const fixtureIds = fixtures.map((f) => f.id);
   const resultById = new Map(
     fixtures.map((f) => [f.id, { home: f.home_score as number, away: f.away_score as number }]),
   );
   const gwByFixture = new Map(fixtures.map((f) => [f.id, f.gameweek_id as string]));
 
-  const { data: preds } = await supabase
-    .from("predictions")
-    .select("id, fixture_id, home_pred, away_pred, points, submitted_at")
-    .in("fixture_id", fixtureIds);
-  if (!preds?.length) return 0;
+  // Fetch every prediction, paging past PostgREST's 1000-row cap — a full season
+  // holds thousands of picks. We score only those on finished fixtures below.
+  type PredRow = {
+    id: string;
+    fixture_id: string;
+    home_pred: number;
+    away_pred: number;
+    points: number | null;
+    submitted_at: string;
+  };
+  const preds: PredRow[] = [];
+  const PAGE = 1000;
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase
+      .from("predictions")
+      .select("id, fixture_id, home_pred, away_pred, points, submitted_at")
+      .order("id", { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) throw new Error(`predictions read: ${error.message}`);
+    if (!data?.length) break;
+    preds.push(...(data as PredRow[]));
+    if (data.length < PAGE) break;
+  }
+  if (!preds.length) return 0;
 
   let updated = 0;
   for (const p of preds) {
+    const result = resultById.get(p.fixture_id);
+    if (!result) continue; // fixture isn't finished (or has no score)
     const deadline = deadlineByGw.get(gwByFixture.get(p.fixture_id)!);
     if (!deadline) continue;
     const pts = scoreEntry(
       { home: p.home_pred, away: p.away_pred, submittedAt: p.submitted_at },
       deadline,
-      resultById.get(p.fixture_id)!,
+      result,
     );
     if (pts != null && pts !== p.points) {
       const { error } = await supabase
