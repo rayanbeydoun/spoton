@@ -61,27 +61,25 @@ export default async function LeaguePage({
 
   const totals = new Map<string, number>(memberIds.map((m) => [m, 0]));
   const myPredByGw = new Map<string, number>();
-  if (fixtureIds.length) {
-    const [{ data: pts }, { data: mine }] = await Promise.all([
-      supabase
-        .from("predictions")
-        .select("user_id, points")
-        .in("fixture_id", fixtureIds)
-        .in("user_id", memberIds)
-        .not("points", "is", null),
-      supabase
-        .from("predictions")
-        .select("fixture_id")
-        .eq("user_id", user.id)
-        .in("fixture_id", fixtureIds),
-    ]);
-    for (const p of pts ?? []) {
-      totals.set(p.user_id, (totals.get(p.user_id) ?? 0) + (p.points ?? 0));
-    }
-    for (const p of mine ?? []) {
-      const gw = gwByFixture.get(p.fixture_id);
-      if (gw) myPredByGw.set(gw, (myPredByGw.get(gw) ?? 0) + 1);
-    }
+
+  // Leaderboard totals are summed in the database (league_leaderboard RPC) so they
+  // can't hit PostgREST's 1000-row cap and under-count as the season grows.
+  const [{ data: board }, { data: mine }] = await Promise.all([
+    supabase.rpc("league_leaderboard", { p_league_id: id }),
+    fixtureIds.length
+      ? supabase
+          .from("predictions")
+          .select("fixture_id")
+          .eq("user_id", user.id)
+          .in("fixture_id", fixtureIds)
+      : Promise.resolve({ data: [] as { fixture_id: string }[] }),
+  ]);
+  for (const row of (board ?? []) as { user_id: string; points: number }[]) {
+    totals.set(row.user_id, Number(row.points) || 0);
+  }
+  for (const p of mine ?? []) {
+    const gw = gwByFixture.get(p.fixture_id);
+    if (gw) myPredByGw.set(gw, (myPredByGw.get(gw) ?? 0) + 1);
   }
 
   const leaderboard = members
